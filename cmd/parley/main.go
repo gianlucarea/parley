@@ -4,7 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/gianlucarea/parley/internal/collection"
 	"github.com/gianlucarea/parley/internal/env"
@@ -33,7 +32,7 @@ func main() {
 	}
 
 	// Load .parley.env and any .parley.<name>.env files; missing files are not an error.
-	envs, err := env.Discover(".")
+	envs, err := env.Discover(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error loading environment:", err)
 		os.Exit(1)
