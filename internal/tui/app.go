@@ -102,6 +102,23 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.status = "no named envs: add .parley.<name>.env in the launch directory"
 			}
 			return a, nil
+		case "y":
+			req, ok := a.sidebar.SelectedRequest()
+			if !ok {
+				a.status = "select a request first"
+				return a, nil
+			}
+			resolved, err := httpexec.Resolve(req, a.vars)
+			if err != nil {
+				a.status = "curl export failed: " + err.Error()
+				return a, nil
+			}
+			if err := copyToClipboard(httpexec.BuildCurl(resolved)); err != nil {
+				a.status = "curl export failed: " + err.Error()
+				return a, nil
+			}
+			a.status = "curl copied to clipboard"
+			return a, nil
 		case "ctrl+c", "q":
 			return a, tea.Quit
 		case "?":
@@ -176,7 +193,7 @@ func (a App) View() string {
 	viewerView := paneBox(a.viewer.View(), vw, h, a.focus == paneViewer)
 
 	main := lipgloss.JoinHorizontal(lipgloss.Top, sidebarView, editorView, viewerView)
-	hintText := "Tab: switch pane  Enter: select/run  e: switch env  ?: help  q: quit"
+	hintText := "Tab: switch pane  Enter: select/run  e: switch env  y: copy curl  ?: help  q: quit"
 	if a.status != "" {
 		hintText = a.status
 	}
@@ -202,6 +219,7 @@ func helpOverlay() string {
   / (slash)    Filter requests in sidebar
   Esc          Clear filter
   e            Cycle environment (.parley.<name>.env)
+  y            Copy selected request as curl
   ?            Toggle this help
   q / Ctrl+C   Quit
 `
