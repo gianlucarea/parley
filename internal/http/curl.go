@@ -10,8 +10,9 @@ import (
 func BuildCurl(r ResolvedRequest) string {
 	var b strings.Builder
 	b.WriteString("curl")
-	// GET is curl's default; leaving -X out keeps the common case readable.
-	if r.Method != "GET" {
+	// GET is curl's default, but -d switches curl to POST, so a GET with a
+	// body needs the explicit -X.
+	if r.Method != "GET" || r.Body != "" {
 		b.WriteString(" -X " + r.Method)
 	}
 	b.WriteString(" " + shellQuote(r.URL))
@@ -29,7 +30,13 @@ func BuildCurl(r ResolvedRequest) string {
 	}
 
 	if r.Body != "" {
-		b.WriteString(" -d " + shellQuote(r.Body))
+		// curl invents a form Content-Type when a body has none; Parley sends
+		// none, so suppress it to keep the command faithful.
+		if r.Headers.Get("Content-Type") == "" {
+			b.WriteString(" -H 'Content-Type:'")
+		}
+		// --data-raw: plain -d treats a body starting with @ as a filename.
+		b.WriteString(" --data-raw " + shellQuote(r.Body))
 	}
 	return b.String()
 }

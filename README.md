@@ -61,7 +61,7 @@ Keyboard shortcuts:
 | `/` | Filter requests |
 | `Esc` | Clear filter |
 | `e` | Cycle environment (`default` → named envs) |
-| `y` | Copy the selected request as a `curl` command (variables and auth resolved) |
+| `y` | Copy the selected request as a `curl` command. Variables and auth are resolved, so secrets end up in your clipboard |
 | `?` | Toggle help overlay |
 | `q` / `Ctrl+C` | Quit |
 

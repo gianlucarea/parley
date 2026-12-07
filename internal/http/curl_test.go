@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/gianlucarea/parley/internal/collection"
@@ -30,7 +29,17 @@ func TestBuildCurl(t *testing.T) {
 				Headers: map[string]string{"Content-Type": "application/json"},
 				Body:    "{\"name\": \"it's\"}\n",
 			},
-			want: "curl -X POST 'https://api.test/items' -H 'Content-Type: application/json' -d '{\"name\": \"it'\\''s\"}\n'",
+			want: "curl -X POST 'https://api.test/items' -H 'Content-Type: application/json' --data-raw '{\"name\": \"it'\\''s\"}\n'",
+		},
+		{
+			name: "body starting with @ uses --data-raw, suppresses curl's default Content-Type",
+			req:  collection.Request{Method: "POST", URL: "https://api.test/", Body: "@foo"},
+			want: `curl -X POST 'https://api.test/' -H 'Content-Type:' --data-raw '@foo'`,
+		},
+		{
+			name: "GET with body keeps -X GET",
+			req:  collection.Request{Method: "GET", URL: "https://api.test/", Body: "x", Headers: map[string]string{"Content-Type": "text/plain"}},
+			want: `curl -X GET 'https://api.test/' -H 'Content-Type: text/plain' --data-raw 'x'`,
 		},
 		{
 			name: "bearer auth with vars",
@@ -89,33 +98,51 @@ func TestResolve_Errors(t *testing.T) {
 
 // Resolve must describe exactly what Execute sends.
 func TestResolve_MatchesExecute(t *testing.T) {
-	var gotMethod, gotAuth, gotCT, gotBody string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotMethod, gotAuth, gotCT = r.Method, r.Header.Get("Authorization"), r.Header.Get("Content-Type")
-		b, _ := io.ReadAll(r.Body)
-		gotBody = string(b)
-	}))
-	defer srv.Close()
+	tests := []struct {
+		name string
+		req  collection.Request
+	}{
+		{"with content-type", collection.Request{
+			Method:  "put",
+			Headers: map[string]string{"Content-Type": "text/plain", "X-Custom": "1"},
+			Body:    "hello",
+			Auth:    collection.Auth{Type: "bearer", Token: "t"},
+		}},
+		{"body without content-type", collection.Request{Method: "POST", Body: "raw"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotMethod, gotBody string
+			var gotHeader http.Header
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotMethod, gotHeader = r.Method, r.Header.Clone()
+				b, _ := io.ReadAll(r.Body)
+				gotBody = string(b)
+			}))
+			defer srv.Close()
 
-	req := collection.Request{
-		Method:  "put",
-		URL:     srv.URL + "/x",
-		Headers: map[string]string{"Content-Type": "text/plain"},
-		Body:    "hello",
-		Auth:    collection.Auth{Type: "bearer", Token: "t"},
-	}
-	r, err := Resolve(req, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Execute(req, nil); err != nil {
-		t.Fatal(err)
-	}
-	if gotMethod != r.Method || gotAuth != r.Headers.Get("Authorization") ||
-		gotCT != r.Headers.Get("Content-Type") || gotBody != r.Body {
-		t.Errorf("Execute sent %s %q %q %q, Resolve says %+v", gotMethod, gotAuth, gotCT, gotBody, r)
-	}
-	if !strings.HasPrefix(BuildCurl(r), "curl -X PUT ") {
-		t.Errorf("unexpected curl: %s", BuildCurl(r))
+			req := tt.req
+			req.URL = srv.URL + "/x"
+			r, err := Resolve(req, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Execute(req, nil); err != nil {
+				t.Fatal(err)
+			}
+			if gotMethod != r.Method || gotBody != r.Body {
+				t.Errorf("Execute sent %s %q, Resolve says %s %q", gotMethod, gotBody, r.Method, r.Body)
+			}
+			// The server also sees transport headers (User-Agent, ...), so check
+			// every resolved header arrived and no Content-Type was invented.
+			for k := range r.Headers {
+				if gotHeader.Get(k) != r.Headers.Get(k) {
+					t.Errorf("header %s: Execute sent %q, Resolve says %q", k, gotHeader.Get(k), r.Headers.Get(k))
+				}
+			}
+			if r.Headers.Get("Content-Type") == "" && gotHeader.Get("Content-Type") != "" {
+				t.Errorf("Execute sent unexpected Content-Type %q", gotHeader.Get("Content-Type"))
+			}
+		})
 	}
 }
