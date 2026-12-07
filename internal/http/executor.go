@@ -30,19 +30,26 @@ type Response struct {
 	Assertions []AssertionResult
 }
 
-// Execute performs the HTTP request described by req, substituting any
-// {{VAR}} placeholders using vars. Supported methods: GET, POST, PUT,
-// PATCH, DELETE.
-func Execute(req collection.Request, vars map[string]string) (Response, error) {
-	// Substitute placeholders in URL, body, and auth fields.
+// ResolvedRequest is a request with every {{VAR}} placeholder substituted and
+// auth folded into the headers: exactly what goes on the wire.
+type ResolvedRequest struct {
+	Method  string
+	URL     string
+	Body    string
+	Headers http.Header
+}
+
+// Resolve substitutes vars into req and applies auth. It is shared by Execute
+// and the curl exporter so both always describe the same request.
+func Resolve(req collection.Request, vars map[string]string) (ResolvedRequest, error) {
 	resolvedURL, err := env.Substitute(req.URL, vars)
 	if err != nil {
-		return Response{}, fmt.Errorf("url substitution: %w", err)
+		return ResolvedRequest{}, fmt.Errorf("url substitution: %w", err)
 	}
 
 	resolvedBody, err := env.Substitute(req.Body, vars)
 	if err != nil {
-		return Response{}, fmt.Errorf("body substitution: %w", err)
+		return ResolvedRequest{}, fmt.Errorf("body substitution: %w", err)
 	}
 
 	method := strings.ToUpper(req.Method)
@@ -50,32 +57,47 @@ func Execute(req collection.Request, vars map[string]string) (Response, error) {
 	case "GET", "POST", "PUT", "PATCH", "DELETE":
 		// valid
 	default:
-		return Response{}, fmt.Errorf("unsupported method: %s", req.Method)
+		return ResolvedRequest{}, fmt.Errorf("unsupported method: %s", req.Method)
 	}
 
-	var bodyReader io.Reader
-	if resolvedBody != "" {
-		bodyReader = strings.NewReader(resolvedBody)
-	}
-
-	httpReq, err := http.NewRequest(method, resolvedURL, bodyReader)
-	if err != nil {
-		return Response{}, fmt.Errorf("building request: %w", err)
-	}
-
-	// Apply headers with substitution.
+	// http.Header canonicalizes keys, so an auth-set Authorization overrides a
+	// user-set one regardless of casing.
+	headers := make(http.Header, len(req.Headers))
 	for k, v := range req.Headers {
 		resolved, err := env.Substitute(v, vars)
 		if err != nil {
-			return Response{}, fmt.Errorf("header %q substitution: %w", k, err)
+			return ResolvedRequest{}, fmt.Errorf("header %q substitution: %w", k, err)
 		}
-		httpReq.Header.Set(k, resolved)
+		headers.Set(k, resolved)
 	}
 
-	// Apply auth — auth fields also support {{VAR}} substitution.
-	if err := applyAuth(httpReq, req.Auth, vars); err != nil {
-		return Response{}, fmt.Errorf("auth: %w", err)
+	// Auth fields also support {{VAR}} substitution.
+	if err := applyAuth(headers, req.Auth, vars); err != nil {
+		return ResolvedRequest{}, fmt.Errorf("auth: %w", err)
 	}
+
+	return ResolvedRequest{Method: method, URL: resolvedURL, Body: resolvedBody, Headers: headers}, nil
+}
+
+// Execute performs the HTTP request described by req, substituting any
+// {{VAR}} placeholders using vars. Supported methods: GET, POST, PUT,
+// PATCH, DELETE.
+func Execute(req collection.Request, vars map[string]string) (Response, error) {
+	resolved, err := Resolve(req, vars)
+	if err != nil {
+		return Response{}, err
+	}
+
+	var bodyReader io.Reader
+	if resolved.Body != "" {
+		bodyReader = strings.NewReader(resolved.Body)
+	}
+
+	httpReq, err := http.NewRequest(resolved.Method, resolved.URL, bodyReader)
+	if err != nil {
+		return Response{}, fmt.Errorf("building request: %w", err)
+	}
+	httpReq.Header = resolved.Headers
 
 	client := &http.Client{}
 	start := time.Now()
@@ -135,14 +157,14 @@ func runAssertions(req collection.Request, resp *Response) {
 }
 
 // applyAuth sets the Authorization header based on the auth configuration.
-func applyAuth(req *http.Request, auth collection.Auth, vars map[string]string) error {
+func applyAuth(h http.Header, auth collection.Auth, vars map[string]string) error {
 	switch strings.ToLower(auth.Type) {
 	case "bearer":
 		token, err := env.Substitute(auth.Token, vars)
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Authorization", "Bearer "+token)
+		h.Set("Authorization", "Bearer "+token)
 	case "basic":
 		username, err := env.Substitute(auth.Username, vars)
 		if err != nil {
@@ -153,7 +175,7 @@ func applyAuth(req *http.Request, auth collection.Auth, vars map[string]string) 
 			return err
 		}
 		encoded := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
-		req.Header.Set("Authorization", "Basic "+encoded)
+		h.Set("Authorization", "Basic "+encoded)
 	case "":
 		// no auth
 	default:

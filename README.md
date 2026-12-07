@@ -61,6 +61,7 @@ Keyboard shortcuts:
 | `/` | Filter requests |
 | `Esc` | Clear filter |
 | `e` | Cycle environment (`default` → named envs) |
+| `y` | Copy the selected request as a `curl` command (variables and auth resolved) |
 | `?` | Toggle help overlay |
 | `q` / `Ctrl+C` | Quit |
 
@@ -191,7 +192,6 @@ Precedence: **shell environment > `.parley.<name>.env` > `.parley.env`**. Withou
 ## Possible future developments
 
 - **Request history** — persist and browse previous responses per request
-- **Export to curl** — copy the selected request as a ready-to-paste `curl` command
 - **Import from OpenAPI / Swagger** — generate a collection from an API spec file or URL
 - **Response assertions** — define expected status codes or body patterns and highlight failures
 - **Request chaining** — extract values from a response (e.g. a token) and inject them into subsequent requests
