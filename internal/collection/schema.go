@@ -16,6 +16,8 @@ type Request struct {
 	Body    string            `toml:"body"`
 	Auth    Auth              `toml:"auth"`
 	Expect  Expect            `toml:"expect"`
+	// Timeout is in seconds. 0 means use the default (30s).
+	Timeout int `toml:"timeout"`
 }
 
 // Auth holds authentication configuration for a request.

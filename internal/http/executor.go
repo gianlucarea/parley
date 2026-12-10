@@ -79,6 +79,10 @@ func Resolve(req collection.Request, vars map[string]string) (ResolvedRequest, e
 	return ResolvedRequest{Method: method, URL: resolvedURL, Body: resolvedBody, Headers: headers}, nil
 }
 
+// DefaultTimeout applies when a request doesn't set its own. Without it a
+// hung server would freeze the TUI request forever.
+const DefaultTimeout = 30 * time.Second
+
 // Execute performs the HTTP request described by req, substituting any
 // {{VAR}} placeholders using vars. Supported methods: GET, POST, PUT,
 // PATCH, DELETE.
@@ -99,7 +103,14 @@ func Execute(req collection.Request, vars map[string]string) (Response, error) {
 	}
 	httpReq.Header = resolved.Headers
 
-	client := &http.Client{}
+	if req.Timeout < 0 {
+		return Response{}, fmt.Errorf("invalid timeout: %d (must be >= 0)", req.Timeout)
+	}
+	timeout := DefaultTimeout
+	if req.Timeout > 0 {
+		timeout = time.Duration(req.Timeout) * time.Second
+	}
+	client := &http.Client{Timeout: timeout}
 	start := time.Now()
 	resp, err := client.Do(httpReq)
 	elapsed := time.Since(start)
