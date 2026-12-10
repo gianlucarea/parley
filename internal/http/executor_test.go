@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gianlucarea/parley/internal/collection"
 )
@@ -316,5 +317,34 @@ func TestExecute_ResponseHeaders(t *testing.T) {
 	}
 	if resp.Headers["X-Custom"] != "value" {
 		t.Errorf("expected header X-Custom=value, got %q", resp.Headers["X-Custom"])
+	}
+}
+
+func TestExecute_Timeout(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	req := collection.Request{Method: "GET", URL: srv.URL, Timeout: 1}
+	start := time.Now()
+	_, err := Execute(req, nil)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Errorf("timeout not honored, took %s", time.Since(start))
+	}
+}
+
+func TestExecute_NegativeTimeout(t *testing.T) {
+	req := collection.Request{Method: "GET", URL: "http://127.0.0.1:1", Timeout: -1}
+	if _, err := Execute(req, nil); err == nil {
+		t.Fatal("expected error for negative timeout")
 	}
 }
